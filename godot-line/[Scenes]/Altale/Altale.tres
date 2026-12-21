@@ -1,0 +1,33 @@
+[gd_resource type="Resource" script_class="LevelData" format=3]
+
+[ext_resource type="Script" path="res://#Template/[Scripts]/Settings/AuthorInfo.gd" id="1_871uo"]
+[ext_resource type="Script" path="res://#Template/[Scripts]/Settings/SingleColor.gd" id="2_xsot7"]
+[ext_resource type="Material" path="res://#Template/[Materials]/Diamond.tres" id="3_l3alh"]
+[ext_resource type="Material" path="res://#Template/[Materials]/MainPlayer.tres" id="4_n6v5y"]
+[ext_resource type="Script" path="res://#Template/[Scripts]/Settings/LevelData.gd" id="6_ak7ca"]
+
+[sub_resource type="Resource" id="Resource_ptq6s"]
+script = ExtResource("1_871uo")
+name = "hachimi-slayer"
+pageURL = "https://github.com/hachimi-slayer/dl-fanmade-altale-community"
+metadata/_custom_type_script = "uid://cb0rklrw2kuc3"
+
+[sub_resource type="Resource" id="Resource_8hq8o"]
+script = ExtResource("2_xsot7")
+material = ExtResource("3_l3alh")
+color = Color(0, 0.77254903, 1, 1)
+metadata/_custom_type_script = "uid://cpejwvo4pns1"
+
+[sub_resource type="Resource" id="Resource_cgbbp"]
+script = ExtResource("2_xsot7")
+material = ExtResource("4_n6v5y")
+color = Color(1, 0.98039216, 0.42352942, 1)
+metadata/_custom_type_script = "uid://cpejwvo4pns1"
+
+[resource]
+script = ExtResource("6_ak7ca")
+saveID = 2
+levelTitleKey = "Altale"
+colors = Array[ExtResource("2_xsot7")]([SubResource("Resource_8hq8o"), SubResource("Resource_cgbbp")])
+levelTitle = "Altale"
+authors = Array[ExtResource("1_871uo")]([SubResource("Resource_ptq6s")])

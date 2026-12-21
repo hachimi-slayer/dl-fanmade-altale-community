@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Altale · 全曲录点</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at top right,#153440,transparent 60%),#09151e;color:#e5efef;font:15px "Microsoft YaHei",sans-serif}
+main{max-width:1250px;margin:3vh auto;padding:0 32px}
+header,section,footer,.controls{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{border-bottom:1px solid #28414b;padding-bottom:12px;margin-bottom:14px}
+small{color:#90afbb;letter-spacing:2px}
+h1{font-size:24px;font-weight:500;margin:6px 0}
+#time{font:clamp(34px,6vw,68px) Consolas;font-variant-numeric:tabular-nums}
+#status{color:#ffda92}
+article{background:#10232ee6;border:1px solid #284451;border-radius:18px;padding:23px;margin:20px 0}
+canvas{display:block;width:100%;height:184px;cursor:ew-resize;margin:12px 0 0;touch-action:none}
+#overview{height:36px;background:#0a1922;cursor:grab;border-radius:5px}
+#overview:active{cursor:grabbing}
+#follow{font-size:14px;padding:7px 11px}
+#follow[aria-pressed=true]{color:#83dac9;border-color:#478a83}
+#compare{max-width:225px;color:#c3afff}
+#readout{font:14px Consolas;color:#c3d6df}
+#seek{display:block;width:100%;margin:5px 0 18px;accent-color:#83dac9;cursor:ew-resize;touch-action:none}
+button,select{font:inherit;color:inherit;border:1px solid #36525e;background:#142d39;border-radius:9px;padding:11px 18px;cursor:pointer}
+button:hover,select:hover{background:#234253}
+button:disabled,select:disabled{opacity:.4;cursor:default}
+#record{background:#fbd38b;color:#172732;border:none;font-weight:bold}
+#pad{width:100%;height:96px;background:#143743;border:1px solid #367074;font-size:20px;color:#aeebdd;touch-action:none}
+#pad.active{background:#b6f6e1;color:#09212c}
+kbd{font:14px Consolas;padding:3px 10px;border:1px solid currentColor;border-radius:6px;margin-left:12px}
+footer{font-size:13px;color:#96b3bd;margin-top:20px}
+#save{color:#9be0cb}
+strong{font-size:22px;font-weight:500;color:#fbdb9a}
+label{color:#a5c2ca}
+select{padding:7px 10px}
+@media(max-width:680px){main{margin:18px auto;padding:0 12px}article{padding:14px}button{padding:10px}header{margin-bottom:12px}}
+</style>
+<main>
+<header><div><small>L U M E N　 /　 ALTALE</small><h1>全曲录点</h1></div><select id="history" aria-label="历史录音"></select></header>
+<section><div id="time">00:00.000</div><span id="status">读取关卡音频…</span><div><strong id="count">0</strong>　次点击</div></section>
+<article>
+<section><span style="color:#ffd38c">● 当前点击　<span style="color:#76dbc6">● 吸附候选</span></span>
+<label style="color:#c3afff">● 对照 <select id="compare" aria-label="历史点击对照"></select></label>
+<div class="controls"><select id="zoom" aria-label="波形范围"><option value="4000">4 秒</option><option selected value="8000">8 秒</option><option value="20000">20 秒</option></select>
+<button id="follow" aria-pressed="true">跟随播放</button></div>
+<label>节拍吸附　<select id="radius"><option>40</option><option>70</option><option>100</option><option selected>120</option></select> ms</label></section>
+<canvas id="wave" aria-label="拖动波形定位"></canvas>
+<section><small>滚轮平移 · 暂停后右键黄点删除 · 历史可回退</small><output id="readout"></output></section>
+<canvas id="overview" aria-label="拖动全曲视窗"></canvas>
+<input id="seek" aria-label="播放与重录位置" type="range" step="1" disabled>
+<section><div class="controls"><button id="record" disabled>开始录制　R</button><button id="stop" disabled>结束　Enter</button></div>
+<div class="controls"><button id="listen" disabled>只听音乐</button><button id="raw" disabled>听当前打点</button><button id="snap" disabled>听吸附</button></div></section>
+</article>
+<button id="pad" disabled>跟着音乐打点 <kbd>Space</kbd></button>
+<footer><span>R 预听并重录　·　首击到末击覆盖，边界 60 ms 内旧点合并　·　Enter 结束</span><span id="save"></span></footer>
+</main>
+<script>
+const get = id => document.getElementById(id)
+const flashMode=location.hash==='#flash'
+const clockStop=104000
+const clockPreview=101000
+const canvas = get('wave'), pen = canvas.getContext('2d')
+const context = new AudioContext({latencyHint:'interactive'})
+let data, music, levels, take, source, mode='', origin, offset, cursor, selected, saved=[], clicks=[]
+let writes=Promise.resolve(), revision=0, ready=false
+const seek=get('seek')
+let dragging=null, baseline=[], replacement=[], punchIn
+const edgeTolerance=60
+let viewStart=0,viewSpan=8000,following=true,reference,hover=null
+const overview=get('overview'),overviewPen=overview.getContext('2d')
+function follow(enabled){
+  following=enabled
+  get('follow').setAttribute('aria-pressed',String(enabled))
+  get('follow').textContent=enabled?'跟随播放':'回到播放头'
+}
+function pan(start){
+  viewStart=Math.max(0,Math.min(data.end-viewSpan,start))
+}
+get('follow').onclick=()=>follow(!following)
+get('zoom').onchange=()=>{
+  const center=viewStart+viewSpan/2
+  viewSpan=Number(get('zoom').value)
+  if(ready) pan(center-viewSpan/2)
+}
+canvas.onwheel=event=>{
+  if(!ready) return
+  event.preventDefault()
+  const delta=Math.abs(event.deltaX)>Math.abs(event.deltaY)?event.deltaX:event.deltaY
+  follow(false)
+  pan(viewStart+delta*(event.deltaMode?32:1)*viewSpan/canvas.clientWidth)
+}
+let grabOffset=0
+function overviewTime(event){
+  const rect=overview.getBoundingClientRect()
+  return (event.clientX-rect.left)/rect.width*data.end
+}
+overview.onpointerdown=event=>{
+  if(!ready) return
+  overview.setPointerCapture(event.pointerId)
+  follow(false)
+  const stamp=overviewTime(event)
+  grabOffset=stamp>=viewStart && stamp<=viewStart+viewSpan?stamp-viewStart:viewSpan/2
+  pan(stamp-grabOffset)
+}
+overview.onpointermove=event=>{
+  if(overview.hasPointerCapture(event.pointerId)) pan(overviewTime(event)-grabOffset)
+}
+function drawOverview(ratio){
+  const width=overview.clientWidth
+  if(overview.width!==Math.round(width*ratio)||overview.height!==Math.round(36*ratio)){
+    overview.width=Math.round(width*ratio)
+    overview.height=Math.round(36*ratio)
+  }
+  overviewPen.setTransform(ratio,0,0,ratio,0,0)
+  overviewPen.clearRect(0,0,width,36)
+  const project=ms=>width*ms/data.end
+  overviewPen.fillStyle='#52717f'
+  for(const tap of take.raw_ms) overviewPen.fillRect(project(tap),10,1,16)
+  overviewPen.fillStyle='#7de1cf40'
+  overviewPen.fillRect(project(viewStart),0,project(viewSpan),36)
+  overviewPen.strokeStyle='#83dac9'
+  overviewPen.strokeRect(project(viewStart)+.5,.5,project(viewSpan)-1,35)
+  overviewPen.fillStyle='#fff'
+  overviewPen.fillRect(project(cursor),0,2,36)
+}
+const format = ms => new Date(Math.max(0,Math.round(ms))).toISOString().slice(14,23)
+function controls(){
+  const recording=mode==='record', empty=!take.raw_ms.length
+  get('count').textContent=take.raw_ms.length
+  get('pad').disabled=!recording
+  get('record').disabled=recording
+  get('record').textContent=empty?'开始录制　R':'从此处重录　R'
+  get('stop').disabled=!mode
+  get('history').disabled=recording || !saved.length
+  get('radius').disabled=!!mode || take.base || !!take.reviewed
+  get('listen').disabled=recording
+  get('raw').disabled=recording || empty
+  get('snap').disabled=recording || take.base || empty || take.snapped_ms.length!==take.raw_ms.length
+  if(flashMode){
+    get('record').textContent='重听钟楼段　R'
+    get('pad').disabled=false
+    get('radius').disabled=true
+  }
+}
+function historyList(){
+  get('history').replaceChildren(...saved.map((item,index)=>new Option(
+    (item.base?'游戏当前谱面':item.title||new Date(item.take).toLocaleString('zh-CN',{hour12:false}))+' · '+item.raw_ms.length+' 点',index)))
+  if(!saved.includes(take)) get('history').add(new Option('新录制','-1'))
+  get('history').value=saved.indexOf(take)
+  const options=[...saved,...data.tails]
+  get('compare').replaceChildren(new Option('录制前的点击','auto'),new Option('关闭','off'),
+    ...options.map(item=>new Option(item.base?'游戏当前谱面':
+      (item.tail?'尾段 ':'全曲 ')+new Date(item.take).toLocaleTimeString('zh-CN',{hour12:false})+' · '+item.raw_ms.length+' 点',item.base?'game':String(item.take))))
+  get('compare').value=reference||'auto'
+  get('compare').onchange=()=>{reference=get('compare').value}
+}
+function comparison(){
+  if(reference==='off') return []
+  if(!reference||reference==='auto'){
+    if(mode==='record') return baseline
+    return (take.parent || saved.find(item=>item.take===take.parent_id) || saved[saved.indexOf(take)+1] || take).raw_ms
+  }
+  return [...saved,...data.tails].find(item=>reference==='game'?item.base:String(item.take)===reference)?.raw_ms||[]
+}
+function fresh(){
+  take={take:Date.now(),raw_ms:[],snapped_ms:[],radius_ms:Number(get('radius').value),parent:take}
+  historyList()
+}
+function persist(){
+  const current=take, version=++revision
+  const body=JSON.stringify({take:current.take,raw:current.raw_ms,radius:current.radius_ms,parent:current.parent?.take??current.parent_id,span:current.span,title:current.title})
+  get('save').textContent='保存中…'
+  writes=writes.then(async()=>{
+    const result=await fetch('save',{method:'POST',headers:{'Content-Type':'application/json'},body})
+    if(!result.ok) throw Error('save')
+    const answer=await result.json()
+    current.snapped_ms=answer.snapped_ms
+    if(!saved.includes(current)) saved.unshift(current)
+    if(version===revision && current===take){
+      get('save').textContent='已保存 · '+answer.file
+      get('save').onclick=null
+    }
+    historyList()
+    controls()
+  }).catch(()=>{
+    get('save').textContent='保存失败 · 点击此处重试'
+    get('save').onclick=()=>{if(current===take) persist()}
+  })
+}
+function heard(timestamp){
+  const stamp=context.getOutputTimestamp?.()
+  const clock=stamp?.performanceTime ? stamp.contextTime+(timestamp-stamp.performanceTime)/1000 :
+    context.currentTime-(context.outputLatency||0)-(performance.now()-timestamp)/1000
+  return offset+(clock-origin)*1000
+}
+function stop(){
+  if(source){source.onended=null;source.stop();source=null}
+  for(const click of clicks) click.stop()
+  clicks=[]
+  get('status').textContent=mode==='record'?(replacement.length?'已录入 '+replacement.length+' 点':'没有改动'):'待机'
+  if(mode && dragging===null){
+    follow(false)
+    selected=cursor>=data.end?0:cursor
+  }
+  mode=''
+  controls()
+}
+function play(kind){
+  if(!ready || mode==='record' || dragging!==null) return
+  const start=selected
+  stop()
+  selected=start
+  context.resume().catch(()=>{stop();get('status').textContent='音频未启动，请重新播放'})
+  if(kind==='record'){
+    baseline=take.raw_ms
+    replacement=[]
+    punchIn=Math.max(data.start,selected)
+  }
+  mode=kind
+  follow(true)
+  offset=cursor=selected
+  origin=context.currentTime+.12
+  source=context.createBufferSource()
+  source.buffer=music
+  const gain=context.createGain()
+  gain.gain.value=.72
+  source.connect(gain).connect(context.destination)
+  source.start(origin,(offset-data.lead)/1000)
+  const taps=kind==='raw'?take.raw_ms:kind==='snap'?take.snapped_ms:[]
+  for(const tap of taps){
+    if(tap<offset) continue
+    const at=origin+(tap-offset)/1000
+    const click=context.createOscillator(), volume=context.createGain()
+    click.frequency.value=1250
+    volume.gain.setValueAtTime(.23,at)
+    volume.gain.exponentialRampToValueAtTime(.0001,at+.037)
+    click.connect(volume).connect(context.destination)
+    click.start(at);click.stop(at+.04)
+    clicks.push(click)
+  }
+  get('status').textContent={listen:'试听音乐',raw:'当前打点',snap:'吸附候选',record:'准备'}[mode]
+  controls()
+}
+function mergeTaps(previous,points){
+  if(!points.length) return previous
+  const first=points[0]-edgeTolerance,last=points.at(-1)+edgeTolerance
+  return [...previous.filter(point=>point<first),...points,...previous.filter(point=>point>last)]
+}
+function markFlash(event){
+  const cue=Math.round(mode?heard(event.timeStamp):cursor)
+  if(!Number.isFinite(cue) || cue<0 || cue>=data.end || dragging!==null) return
+  data.cue=cue
+  const version=++revision
+  get('save').textContent='保存中…'
+  writes=writes.then(async()=>{
+    const response=await fetch('flash',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cue})})
+    if(!response.ok) throw Error('flash')
+    if(version===revision) get('save').textContent='已独立保存 · '+format(cue)
+  }).catch(()=>{if(version===revision) get('save').textContent='保存失败，请重新标记'})
+}
+function hit(event){
+  if(flashMode) return markFlash(event)
+  if(mode!=='record') return
+  const tap=Math.round(heard(event.timeStamp))
+  if(!Number.isFinite(tap) || tap<punchIn || tap>=data.end || tap<=replacement.at(-1)) return
+  if(!replacement.length) fresh()
+  replacement.push(tap)
+  take.span=[replacement[0],tap]
+  take.raw_ms=mergeTaps(baseline,replacement)
+  take.snapped_ms=[]
+  get('pad').classList.add('active')
+  setTimeout(()=>get('pad').classList.remove('active'),75)
+  controls()
+  persist()
+}
+function draw(){
+  if(mode){
+    cursor=Math.max(offset,Math.min(data.end,heard(performance.now())))
+    if(mode==='record') get('status').textContent=replacement.length?'覆盖 '+format(replacement[0])+' – '+format(replacement.at(-1)):'预听中 · 首击开始覆盖'
+    if(cursor>=data.end) stop()
+  }
+  get('time').textContent=format(cursor)
+  if(dragging===null) seek.value=cursor
+  const width=canvas.clientWidth, height=canvas.clientHeight, ratio=window.devicePixelRatio
+  if(canvas.width!==Math.round(width*ratio)||canvas.height!==Math.round(height*ratio)){
+    canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio)
+  }
+  pen.setTransform(ratio,0,0,ratio,0,0)
+  pen.clearRect(0,0,width,height)
+  if(following && dragging===null) pan(cursor-viewSpan*(flashMode ? .35 : .58))
+  drawOverview(ratio)
+  const pos=ms=>(ms-viewStart)/viewSpan*width
+  for(const [stamp,primary] of data.grid){
+    if(stamp<viewStart || stamp>viewStart+viewSpan || (!primary && viewSpan>8000)) continue
+    pen.fillStyle=primary?'#76dbc645':'#76dbc622'
+    pen.fillRect(pos(stamp),primary?100:135,1,primary?51:16)
+  }
+  if(take.span && (mode!=='record'||replacement.length)){
+    pen.fillStyle='#ffd38c14'
+    pen.fillRect(pos(take.span[0]-edgeTolerance),0,pos(take.span[1]+edgeTolerance)-pos(take.span[0]-edgeTolerance),156)
+  }
+  const tick=(viewSpan>20000?10000:viewSpan>8000?2000:1000)*(width>640?1:2)
+  for(let ms=Math.ceil(viewStart/tick)*tick;pos(ms)<width-34;ms+=tick){
+    pen.fillStyle='#304a55';pen.fillRect(pos(ms),0,1,176)
+    pen.fillStyle='#95b4bf';pen.font='12px Consolas';pen.fillText(format(ms).slice(0,5),pos(ms),181)
+  }
+  for(let left=0;left<width;left++){
+    const first=Math.floor((viewStart+left/width*viewSpan)/data.end*levels.length)
+    const last=Math.ceil((viewStart+(left+1)/width*viewSpan)/data.end*levels.length)
+    let amplitude=0
+    for(let index=first;index<last;index++) amplitude=Math.max(amplitude,levels[index])
+    pen.fillStyle=left<pos(cursor)?'#65999e':'#375865'
+    pen.fillRect(left,97-amplitude*.64,1,amplitude*1.28)
+  }
+  const prior=comparison()
+  pen.fillStyle='#c3afff'
+  for(const tap of prior) pen.fillRect(pos(tap)-1,5,2,31)
+  pen.fillStyle='#ffd38c'
+  for(const tap of take.raw_ms) pen.fillRect(pos(tap)-1,43,2,51)
+  pen.fillStyle='#76dbc6'
+  for(const tap of take.snapped_ms) pen.fillRect(pos(tap)-1,100,2,51)
+  if(flashMode){
+    pen.fillStyle='#ffffff24'
+    pen.fillRect(pos(clockStop),0,pos(clockStop+540)-pos(clockStop),156)
+    pen.fillStyle='#ffffff'
+    pen.fillRect(pos(clockStop),0,2,156)
+    if(data.cue!==null){
+      pen.fillStyle='#ff859f'
+      pen.fillRect(pos(data.cue)-1,0,3,156)
+    }
+  }
+  let label=format(viewStart)+' – '+format(viewStart+viewSpan)
+  if(hover){
+    const track=hover.top<40?prior:hover.top<97?take.raw_ms:take.snapped_ms
+    const nearest=track.reduce((best,tap)=>Math.abs(pos(tap)-hover.left)<Math.abs(pos(best)-hover.left)?tap:best,Infinity)
+    const time=Math.abs(pos(nearest)-hover.left)<10?nearest:viewStart+viewSpan*hover.left/width
+    pen.fillStyle='#f4eaff88'
+    pen.fillRect(pos(time),0,1,156)
+    label=format(time)+'　·　'+label
+  }
+  get('readout').textContent=label
+  pen.fillStyle='#f5ffff';pen.fillRect(pos(cursor),0,1.5,177)
+  requestAnimationFrame(draw)
+}
+get('history').onchange=()=>{
+  stop()
+  take=saved[Number(get('history').value)]
+  get('radius').value=take.radius_ms
+  get('save').textContent=''
+  historyList();controls()
+}
+get('radius').onchange=()=>{
+  if(take.base) return
+  take.radius_ms=Number(get('radius').value)
+  if(take.raw_ms.length){take.snapped_ms=[];controls();persist()}
+}
+function beginDrag(event){
+  if(!ready || dragging!==null) return
+  dragging=mode
+  stop()
+  event.currentTarget.setPointerCapture(event.pointerId)
+}
+function position(ms){
+  selected=cursor=Math.round(Math.max(data.lead,Math.min(data.end-50,ms)))
+  seek.value=cursor
+  if(dragging===null || draggingSeek) pan(cursor-viewSpan*.58)
+  if(dragging!==null && !draggingSeek) follow(false)
+  get('status').textContent='预听起点 '+format(selected)
+}
+function moveWave(event){
+  if(!canvas.hasPointerCapture(event.pointerId)) return
+  const rect=canvas.getBoundingClientRect()
+  position(viewStart+Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width))*viewSpan)
+}
+function endDrag(){
+  const resume=dragging
+  dragging=null
+  if(resume) play(resume)
+}
+canvas.onpointerdown=event=>{
+  if(event.button!==0) return
+  beginDrag(event)
+  moveWave(event)
+}
+canvas.oncontextmenu=event=>{
+  event.preventDefault()
+  if(flashMode) return
+  if(!ready || mode || dragging!==null || event.offsetY<43 || event.offsetY>94) return
+  if(take.raw_ms.length<2 || take.snapped_ms.length!==take.raw_ms.length) return
+  const target=viewStart+event.offsetX*viewSpan/canvas.clientWidth
+  const nearest=take.raw_ms.reduce((best,tap)=>Math.abs(tap-target)<Math.abs(best-target)?tap:best)
+  if(Math.abs(nearest-target)*canvas.clientWidth/viewSpan>7) return
+  const parent=take
+  fresh()
+  take.raw_ms=parent.raw_ms.filter(tap=>tap!==nearest)
+  take.title='删点 '+format(nearest)
+  take.reviewed=true
+  get('status').textContent='已移除 '+format(nearest)
+  controls()
+  persist()
+}
+canvas.onpointermove=event=>{hover={left:event.offsetX,top:event.offsetY};moveWave(event)}
+canvas.onpointerleave=()=>{hover=null}
+let draggingSeek=false
+seek.onpointerdown=event=>{draggingSeek=true;beginDrag(event)}
+seek.oninput=()=>{
+  const next=Number(seek.value)
+  if(mode) stop()
+  position(next)
+}
+for(const bar of [canvas,seek]){
+  bar.onlostpointercapture=()=>{draggingSeek=false;endDrag()}
+}
+function replay(){
+  if(!flashMode) return play('record')
+  stop()
+  position(clockPreview)
+  play('listen')
+}
+for(const kind of ['listen','raw','snap']) get(kind).onclick=()=>play(kind)
+get('record').onclick=replay
+get('stop').onclick=stop
+get('pad').onpointerdown=hit
+document.addEventListener('keydown',event=>{
+  if(!ready || event.ctrlKey || event.altKey || event.metaKey) return
+  if(['ArrowLeft','ArrowRight'].includes(event.code) && !mode){
+    event.preventDefault()
+    position(selected+(event.code==='ArrowLeft'?-1:1)*(event.shiftKey?10:100))
+  }
+  if(['Space','KeyR','Enter','Escape'].includes(event.code)){
+    event.preventDefault()
+    if(event.repeat) return
+    if(event.code==='Space') hit(event)
+    else if(event.code==='KeyR') replay()
+    else if(mode) stop()
+  }
+})
+async function init(){
+  const [info,bytes]=await Promise.all([fetch('data').then(res=>res.json()),fetch('audio').then(res=>res.arrayBuffer())])
+  data=info
+  music=await context.decodeAudioData(bytes)
+  levels=new Float32Array(24000)
+  const samples=music.getChannelData(0)
+  for(let index=0;index<samples.length;index++){
+    const slot=Math.floor(index*levels.length/samples.length)
+    levels[slot]=Math.max(levels[slot],Math.abs(samples[index])*78)
+  }
+  saved=data.previous.reverse()
+  data.tails.reverse().forEach(item=>item.tail=true)
+  const game={base:true,raw_ms:data.chart,snapped_ms:data.chart,radius_ms:120}
+  game.take=0
+  saved.push(game)
+  take=flashMode?game:saved[0]
+  get('radius').value=take.radius_ms
+  historyList()
+  seek.min=data.lead
+  seek.max=data.end
+  seek.disabled=false
+  cursor=selected=take.span?Math.max(data.start,take.span[0]-2200):data.start
+  get('status').textContent='待机'
+  if(flashMode){
+    document.title=document.querySelector('h1').textContent='钟楼 · 黑白闪对时'
+    document.querySelector('article small').textContent='白带：停钟 '+format(clockStop)+' – '+format(clockStop+540)+'　粉线：你的标记'
+    document.querySelector('footer span').textContent='R 重听 · Enter 停止 · Shift + ← → 微调 10 ms · 再标记会覆盖，不改变谱面'
+    get('pad').firstChild.textContent='标记黑白闪时刻 '
+    get('radius').parentElement.hidden=true
+    get('snap').hidden=true
+    reference='off'
+    get('compare').value=reference
+    if(data.cue!==null) get('save').textContent='上次标记 · '+format(data.cue)
+    position(clockPreview)
+  }
+  setInterval(()=>fetch('ping').catch(()=>get('status').textContent='连接中断，请重开 Coda.cmd'),60000)
+  ready=true
+  controls()
+  draw()
+}
+init().catch(()=>get('status').textContent='加载失败，请重新打开 Coda.cmd')
+</script>
+</html>
