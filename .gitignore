@@ -3,6 +3,7 @@
 /chart/coda-takes/
 /build/
 *.mp3
+*.mp3.import
 *.flac
 *.wav
 *.ogg

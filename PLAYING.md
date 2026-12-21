@@ -1,6 +1,8 @@
 # 游玩 Altale
 
-按[运行说明](CONTRIBUTING.md#开发环境)启动游戏。点击主页的播放键，等镜头停稳、手势亮起，再按一次空格起跑。
+从 [Releases](https://github.com/hachimi-slayer/dl-fanmade-altale-community/releases/latest) 下载 Windows x64 版 `.exe`，双击即可游玩。音乐已内嵌，无需安装 Godot 或另配音源。
+
+点击主页的播放键，等镜头停稳、手势亮起，再按一次空格起跑。
 
 ![Altale 主页上的方形箱庭，右上角可以切换引导线、自动演示和设置](media/altale.jpg)
 

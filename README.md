@@ -3,9 +3,10 @@
 </p>
 
 <p align="center">
-  <a href="CONTRIBUTING.md#开发环境"><strong>运行源码</strong></a>
+  <a href="https://github.com/hachimi-slayer/dl-fanmade-altale-community/releases/latest"><strong>下载 Windows 版</strong></a>
   &nbsp; · &nbsp; <a href="PLAYING.md">游玩指南</a>
   &nbsp; · &nbsp; <a href="https://github.com/hachimi-slayer/dl-fanmade-altale-community/issues">反馈问题</a>
+  &nbsp; · &nbsp; <a href="CONTRIBUTING.md#开发环境">运行源码</a>
 </p>
 
 **Altale** 是用 Godot 4.7.2 制作的《跳舞的线》（Dancing Line）社区同人关卡。谱面基于削除（Sakuzyo）的同名曲《Altale》编排。部分场景资源的设计灵感来自[原曲 MV](https://www.youtube.com/watch?v=ikr59Iplnlo)。
@@ -13,8 +14,6 @@
 跟随音乐节奏，按空格或点击鼠标左键控制舞线转向，躲开障碍，抵达终点。你也可以挑战一命通关或收集全部宝石。
 
 希望你玩得开心！
-
-> 源码版不含音乐。将合法取得的 `Altale.mp3` 放在仓库根目录即可随音乐游玩，也可以直接静音试玩。
 
 | ![舞线沿钟盘指针穿过岔路](media/clock.jpg) | ![鲲鹏游过发光的水母群](media/ocean.jpg) |
 | :---: | :---: |

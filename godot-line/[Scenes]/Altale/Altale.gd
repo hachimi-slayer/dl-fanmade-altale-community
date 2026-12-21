@@ -67,6 +67,12 @@ var cameraFaults := 0
 var previewFaults := 0
 
 func localMusic() -> AudioStreamMP3:
+	var embedded := "res://Altale.mp3"
+	if ResourceLoader.exists(embedded):
+		var music := load(embedded) as AudioStreamMP3
+		if music:
+			print("Embedded Altale soundtrack: %.2f s" % music.get_length())
+			return music
 	var folder := ProjectSettings.globalize_path("res://../") if OS.has_feature("editor") else OS.get_executable_path().get_base_dir()
 	var track := folder.path_join("Altale.mp3")
 	if FileAccess.file_exists(track):

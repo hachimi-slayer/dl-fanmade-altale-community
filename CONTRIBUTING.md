@@ -58,10 +58,13 @@ $tests = 'res://[Scenes]/Altale/Tests'
 
 ## 导出 Windows 版
 
-安装与 Godot 版本一致的 Windows 导出模板，完成导入后执行以下命令。导出的程序从可执行文件所在目录读取 `Altale.mp3`，不会自动打包仓库根目录的音源。分发前请核对[素材与许可说明](CREDITS.md)。
+安装与 Godot 版本一致的 Windows 导出模板。默认导出不包含仓库根目录的音源，程序会尝试读取与 EXE 同目录的 `Altale.mp3`。
+
+如需本地制作内嵌音乐的单文件版，请在独立的工程副本中将音源放到 `godot-line/Altale.mp3`，再执行以下命令。内嵌音轨优先于外置文件。请勿提交音源，分发前请核对[素材与许可说明](CREDITS.md)并确认相关授权。
 
 ```powershell
 New-Item -ItemType Directory -Force build | Out-Null
+& $engine --headless --path godot-line --import
 & $engine --headless --path godot-line --export-release "Windows Desktop" "$PWD/build/Altale.exe"
 ```
 
